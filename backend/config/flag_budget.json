@@ -1391,6 +1391,21 @@
       "owner": "Goal: Margin",
       "review_by": "2026-12-24",
       "reason": "SCA-3376 PR-0 telemetry kill switch for upload-answer attribution counters"
+    },
+    "BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_ENABLED": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-02-01",
+      "reason": "#28410 parked language drain: default off, scoped to listed owners/units or *; delete with the pass once the parked language stock is recovered or past day 59"
+    },
+    "BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_OWNERS": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-02-01",
+      "reason": "#28410 parked language drain: default off, scoped to listed owners/units or *; delete with the pass once the parked language stock is recovered or past day 59"
+    },
+    "BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_UNITS": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-02-01",
+      "reason": "#28410 parked language drain: default off, scoped to listed owners/units or *; delete with the pass once the parked language stock is recovered or past day 59"
     }
   },
   "retired_history": "docs/history/retired-pipeline-flags.json",

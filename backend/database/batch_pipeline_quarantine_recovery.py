@@ -169,6 +169,17 @@ def checkpoint_recovery_walk(store, previous, after, key=RECOVERY_WALK_CURSOR):
     store.run(commit)
 
 
+# Any of these on a recovery marker means a provider attempt was started or settled.
+RECOVERY_ATTEMPT_KEYS = (
+    'started_at',
+    'settled_at',
+    'recognizers',
+    'provider',
+    'paid_attempt',
+    'missing_result_history',
+)
+
+
 def held_recovery_can_prepare(job):
     marker = job.get('recovery') or {}
     if _active_operator_intent(job):
@@ -187,9 +198,20 @@ def held_recovery_can_prepare(job):
         if 0 < settled <= redriven <= quarantined:
             return True
     # Never replace a provider attempt solely because a row says "held".
-    return not any(
-        key in marker
-        for key in ('started_at', 'settled_at', 'recognizers', 'provider', 'paid_attempt', 'missing_result_history')
+    return not any(key in marker for key in RECOVERY_ATTEMPT_KEYS)
+
+
+def language_recovery_unattempted(job, now):
+    """A language-guarded hold that no recovery, redrive or disposition has touched, with staged
+    input inside the day-59 terminal: ordinary language recovery is still its path (#28410)."""
+    marker = job.get('recovery') or {}
+    staged = staged_enqueue(job)
+    return (
+        language_guarded(job)
+        and not any(key in marker for key in RECOVERY_ATTEMPT_KEYS)
+        and not any(job.get(key) for key in ('silence_disposition', 'terminal_disposition', 'speech_redrive'))
+        and staged is not None
+        and now - staged < TERMINAL_SECONDS
     )
 
 
@@ -233,6 +255,35 @@ class RecoveryStore(RecoveryFence):
             ):
                 return False
             job.update(state='quarantine_parked', recovery_state='parked', quarantine_parked_at=now)
+            tx.put('jobs', segment_id, job)
+            return True
+
+        return self._run(commit)
+
+    def unpark_language(self, segment_id, owner_id, now):
+        """Return a parked, never-attempted language hold to quarantined/held for ordinary recovery (#28410).
+
+        The content/privacy CAS and dormant-hold checks of requeue_quarantined, without the GPU ring that
+        refuses this audio. A fresh held deadline keeps the dead-letter tick off it while recovery prepares.
+        """
+
+        def commit(tx):
+            job, binding = self.checked(tx, segment_id)
+            if (
+                binding.owner_id != owner_id
+                or job.get('state') != 'quarantine_parked'
+                or job.get('recovery_state') != 'parked'
+                or not language_recovery_unattempted(job, now)
+                or not Scheduler.held_requeue_eligible(tx, job, now)
+            ):
+                return False
+            job.pop('quarantine_parked_at', None)
+            job.update(
+                state='quarantined',
+                recovery_state='held',
+                language_unparked_at=now,
+                held_deadline_at=now + HELD_DEAD_LETTER_SECONDS,
+            )
             tx.put('jobs', segment_id, job)
             return True
 
@@ -1068,6 +1119,21 @@ def fresh_recovery_candidates(
         job = doc.to_dict() or {}
         rows.append((doc.id, job.get('owner_id'), job[clock], job.get('enqueued_at')))
     return rows
+
+
+@read_origin('job:batch_pipeline_quarantine_recovery:parked_language_candidates')
+def parked_language_candidates(client, namespace: str, owner_id: str | None, limit: int = 8, *, after_id=None):
+    """Parked rows in document order, of one owner or of all (None). The caller keeps only
+    never-attempted language holds; unparking moves a row out of this state (#28410)."""
+    collection = client.collection(f'{namespace}_jobs')
+    query = collection
+    if owner_id is not None:
+        query = query.where('owner_id', '==', owner_id)
+    query = query.where('state', '==', 'quarantine_parked').order_by('__name__')
+    if after_id is not None:
+        query = query.start_after({'__name__': collection.document(after_id)})
+    rows = query.select(['owner_id']).limit(max(1, min(limit, 64))).stream()
+    return [(doc.id, (doc.to_dict() or {}).get('owner_id')) for doc in rows]
 
 
 @read_origin('job:batch_pipeline_quarantine_recovery:held_candidates')

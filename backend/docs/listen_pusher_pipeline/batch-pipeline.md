@@ -633,6 +633,12 @@ admit the account to `recovery_fresh_dispatch` to enable this pass. The optional
 `BATCH_PIPELINE_RECOVERY_CATCHUP_WINDOW_SECONDS` must exceed the fresh window and may extend to
 the seven-day held expiry. It drains older work in batches of one eighth the configured dispatch size.
 Both windows default to off. The ordinary sweep keeps serving other units.
+Past the catch-up window the sweep parks a dormant `held` unit (`quarantine_parked`). A language-guarded
+unit with no recovery attempt, a recovery-enabled policy and staged input younger than 59 days is dispatched
+instead, since language recovery is still its path (#28410). `BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_ENABLED`
+(default off) with `_OWNERS` (uids or `*`) or `_UNITS` returns such parked units to `quarantined`/`held` with a
+fresh held deadline, one eighth of a dispatch pass at a time; see
+[language recovery](../runbooks/batch-language-recovery.md#parked-never-attempted-units).
 
 The target is `BATCH_PIPELINE_RECOVERY_TASK_AUDIENCE` (integration's own HTTPS
 origin, declared separately from the worker audience in dev and prod) plus
